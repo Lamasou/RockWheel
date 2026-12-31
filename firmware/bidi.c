@@ -27,6 +27,7 @@
 #include "lcd.h"
 #include "rbunicode.h"
 #include "arabjoin.h"
+#include "font.h"
 #include "scroll_engine.h"
 #include "bidi.h"
 
@@ -155,7 +156,9 @@ int arabic_join_next(struct arabic_join *join, ucschar_t uchar, ucschar_t out[2]
     return n;
 }
 
-static void arabjoin(ucschar_t *stringprt, int length)
+/* joins the text in place, and gives its length then: a ligature is shorter
+   than its letters */
+static int arabjoin(ucschar_t *stringprt, int length)
 {
     struct arabic_join join = ARABIC_JOIN_INIT;
     ucschar_t *writeprt = stringprt;
@@ -167,6 +170,21 @@ static void arabjoin(ucschar_t *stringprt, int length)
         for (int k = 0; k < n; k++)
             *writeprt++ = out[k];
     }
+    return writeprt - stringprt - 1; /* without the 0 at its end */
+}
+
+/* Takes out the characters that are never drawn, and gives the length left.
+   They are of neither direction: a zero-width non-joiner, which Persian has
+   within words, split a word in two runs and put its halves in the wrong
+   order. Only after the letters are joined, as it keeps two apart. */
+static int drop_invisible(ucschar_t *text, int length)
+{
+    int kept = 0;
+    for (int i = 0; i < length; i++)
+        if (!font_char_invisible(text[i]))
+            text[kept++] = text[i];
+    text[kept] = 0;
+    return kept;
 }
 #endif /* !BOOTLOADER */
 
@@ -178,8 +196,7 @@ ucschar_t *bidi_l2v(const unsigned char *str, int orientation)
     static ucschar_t bidi_buf[SCROLL_LINE_SIZE];
     ucschar_t *heb_str; /* *broken_str */
     int block_start, block_end, block_type, block_length, i;
-    int length = utf8length(str);
-    length=length>=SCROLL_LINE_SIZE?SCROLL_LINE_SIZE-1:length;
+    int length;
 #endif
     /*
     long max_chars=0;
@@ -201,7 +218,10 @@ ucschar_t *bidi_l2v(const unsigned char *str, int orientation)
         return target;
 
     /* properly join any arabic chars */
-    arabjoin(utf_buf, length);
+    length = arabjoin(utf_buf, target - utf_buf);
+    length = drop_invisible(utf_buf, length);
+    if (length == 0) /* nothing in it is drawn */
+        return utf_buf;
 
     block_start=block_end=block_length=0;
 

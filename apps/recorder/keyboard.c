@@ -1262,8 +1262,10 @@ static int kbd_caret_visual_x(struct screen *sc, const char *vis, int cpos)
             /* Spaces/tabs are direction-neutral: they stay inside the current
              * run so a multi-word Hebrew string is one reversed run (matching
              * the bidi engine) instead of splitting at every space, which would
-             * misplace the caret. */
-            if ((bool)is_rtl_char(c) != heb && c != ' ' && c != '\t')
+             * misplace the caret. So do the characters never drawn, as the
+             * zero-width non-joiner within Persian words. */
+            if ((bool)is_rtl_char(c) != heb && c != ' ' && c != '\t'
+                && !font_char_invisible(c))
                 break;       /* end of run */
             int w = kbd_char_width(sc, p);
             if (pos < cpos)
