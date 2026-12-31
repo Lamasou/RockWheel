@@ -28,6 +28,7 @@
 #include "rbunicode.h"
 #include "arabjoin.h"
 #include "font.h"
+#include "diacritic.h"
 #include "scroll_engine.h"
 #include "bidi.h"
 
@@ -94,6 +95,10 @@ int arabic_join_next(struct arabic_join *join, ucschar_t uchar, ucschar_t out[2]
     const arab_t *prev = join->prev;
     const arab_t *cur = arab_lookup(uchar);
     int n = 0;
+
+    /* a vowel mark doesn't part the letters around it */
+    if (cur == 0 && prev && IS_DIACRITIC(uchar))
+        return 0;
 
     /* Skip non-arabic chars */
     if (cur == 0) {
@@ -162,13 +167,25 @@ static int arabjoin(ucschar_t *stringprt, int length)
 {
     struct arabic_join join = ARABIC_JOIN_INIT;
     ucschar_t *writeprt = stringprt;
+    int marks = 0; /* of the letter that waits, written after its place */
 
     /* each character read before what it gives is written over it */
     for (int i = 0; i <= length; i++) {
+        const ucschar_t ch = stringprt[i];
+        const bool waiting = join.prev != NULL;
         ucschar_t out[2];
-        const int n = arabic_join_next(&join, stringprt[i], out);
-        for (int k = 0; k < n; k++)
+        const int n = arabic_join_next(&join, ch, out);
+        if (waiting && IS_DIACRITIC(ch)) {
+            writeprt[1 + marks++] = ch;
+            continue;
+        }
+        for (int k = 0; k < n; k++) {
             *writeprt++ = out[k];
+            if (k == 0) {
+                writeprt += marks;
+                marks = 0;
+            }
+        }
     }
     return writeprt - stringprt - 1; /* without the 0 at its end */
 }
@@ -185,6 +202,35 @@ static int drop_invisible(ucschar_t *text, int length)
             text[kept++] = text[i];
     text[kept] = 0;
     return kept;
+}
+
+/* what may stand between two digits of one number, a time or a date */
+static bool parts_digits(ucschar_t c)
+{
+    return c == '.' || c == ',' || c == ':' || c == '/'
+        || c == 0x066b || c == 0x066c;
+}
+
+/* Turns round each number in the digits of Arabic or Persian: the run it's in
+   is turned round after, and the number reads from the left again */
+static void turn_numbers(ucschar_t *text, int length)
+{
+    for (int i = 0; i < length; i++) {
+        if (!is_rtl_digit(text[i]))
+            continue;
+        int end = i + 1;
+        while (end < length
+               && (is_rtl_digit(text[end])
+                   || (parts_digits(text[end]) && end + 1 < length
+                       && is_rtl_digit(text[end + 1]))))
+            end++;
+        for (int a = i, b = end - 1; a < b; a++, b--) {
+            const ucschar_t c = text[a];
+            text[a] = text[b];
+            text[b] = c;
+        }
+        i = end - 1;
+    }
 }
 #endif /* !BOOTLOADER */
 
@@ -222,6 +268,7 @@ ucschar_t *bidi_l2v(const unsigned char *str, int orientation)
     length = drop_invisible(utf_buf, length);
     if (length == 0) /* nothing in it is drawn */
         return utf_buf;
+    turn_numbers(utf_buf, length);
 
     block_start=block_end=block_length=0;
 

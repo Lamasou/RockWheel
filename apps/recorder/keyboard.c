@@ -1255,6 +1255,10 @@ static int kbd_caret_visual_x(struct screen *sc, const char *vis, int cpos)
         int run_start = pos;
         int w_run = 0;      /* total width of this run */
         int w_before = 0;   /* width of this run's chars before the caret */
+        int num_start = -1; /* the last number of Arabic or Persian digits: */
+        int num_end = -1;   /* the caret is in it if between these, */
+        int w_num = 0;      /* and its width, */
+        int w_num_before = 0; /* and that of its digits before the caret */
 
         while (*p)
         {
@@ -1271,6 +1275,19 @@ static int kbd_caret_visual_x(struct screen *sc, const char *vis, int cpos)
             if (pos < cpos)
                 w_before += w;
             w_run += w;
+            if (is_rtl_digit(c) && (num_end == pos || num_start < 0
+                                    || num_start >= cpos || num_end <= cpos))
+            {
+                if (num_end != pos)
+                {
+                    num_start = pos;
+                    w_num = w_num_before = 0;
+                }
+                num_end = pos + 1;
+                w_num += w;
+                if (pos < cpos)
+                    w_num_before += w;
+            }
             pos++;
             if (next == p)   /* guard against a malformed byte */
                 break;
@@ -1287,6 +1304,8 @@ static int kbd_caret_visual_x(struct screen *sc, const char *vis, int cpos)
         /* caret is inside this run */
         x += heb ? (w_run - w_before)   /* reversed: later chars sit to the left */
                  : w_before;            /* in order: earlier chars sit to the left */
+        if (num_start < cpos && cpos < num_end)
+            x += 2 * w_num_before - w_num; /* a number reads from the left */
         break;
     }
     return x;
